@@ -2,7 +2,7 @@
 
 @section('content')
     <div class="container-fluid conversations-container py-3">
-        <div class="row gx-4">
+        <div class="row gx-4 h-100">
             <!-- Sidebar -->
             <div class="col-md-4 col-lg-3 sidebar">
                 <div class="card shadow-sm h-100 d-flex flex-column">
@@ -45,27 +45,27 @@
                                 alt="{{ $otherUser->fullName() }}">
                             <h5 class="mb-0">{{ $otherUser->fullName() }}</h5>
                         </div>
-                        {{-- <button class="btn btn-outline-danger btn-sm leave-conversation"
-                            data-url="{{ route('conversations.leave', $conversation) }}">
-                            مغادرة المحادثة
-                        </button> --}}
                     </div>
 
                     <!-- Messages -->
                     <div class="card-body messages-container flex-grow-1 overflow-auto bg-white px-3 py-2" id="messages">
-                        @foreach ($messages as $message)
-                            <div
-                                class="message d-flex {{ $message->user_id == auth()->id() ? 'justify-content-end' : 'justify-content-start' }} mb-2">
-                                <div class="message-content p-3 rounded shadow
-                                    {{ $message->user_id == auth()->id() ? 'bg-primary text-white' : 'bg-light text-dark' }}"
-                                    style="max-width: 75%; word-wrap: break-word;">
-                                    <p class="mb-1">{{ $message->body }}</p>
-                                    <small class="text-muted fst-italic" style="font-size: 0.75rem;">
-                                        {{ $message->created_at->diffForHumans() }}
-                                    </small>
+                        <div id="messagesWrapper">
+                            @foreach ($messages as $message)
+                                <div class="message d-flex {{ $message->user_id == auth()->id() ? 'justify-content-end' : 'justify-content-start' }} mb-2"
+                                    data-id="{{ $message->id }}">
+                                    <div class="message-content p-3 rounded shadow
+                                        {{ $message->user_id == auth()->id() ? 'bg-primary text-white' : 'bg-light text-dark' }}"
+                                        style="max-width: 75%; word-wrap: break-word;">
+                                        <p class="mb-1">{{ $message->body }}</p>
+                                        <small
+                                            class="{{ $message->user_id == auth()->id() ? 'text-white-50' : 'text-muted' }} fst-italic"
+                                            style="font-size: 0.75rem;">
+                                            {{ $message->created_at->diffForHumans() }}
+                                        </small>
+                                    </div>
                                 </div>
-                            </div>
-                        @endforeach
+                            @endforeach
+                        </div>
                     </div>
 
                     <!-- Message Form -->
@@ -123,92 +123,30 @@
 
 @push('styles')
     <style>
-        html,
-        body {
-            height: 100%;
-            background-color: #f8f9fa;
-        }
-
-        .conversations-container {
-            height: calc(100vh - 100px);
-        }
-
-        .sidebar {
-            height: 100%;
-            border-radius: 0.5rem;
-        }
-
-        .main-content {
-            height: 100%;
-        }
-
         .messages-container {
-            background-color: #fff;
-            height: 100%;
+            flex: 1;
+            min-height: 0;
             overflow-y: auto;
             padding-right: 0.5rem;
-        }
-
-        .message-content {
-            font-size: 0.95rem;
-            line-height: 1.3;
-            word-break: break-word;
-            position: relative;
-        }
-
-        .message.sent .message-content {
-            background-color: #0d6efd;
-            color: #fff;
-        }
-
-        .message.received .message-content {
-            background-color: #e9ecef;
-            color: #212529;
-        }
-
-        .rating {
             display: flex;
-            flex-direction: row-reverse;
+            flex-direction: column;
+        }
+
+        #messagesWrapper {
+            flex: 1;
+            min-height: min-content;
+            display: flex;
+            flex-direction: column;
             justify-content: flex-end;
-            gap: 0.25rem;
         }
 
-        .rating input {
-            display: none;
+        .message {
+            flex-shrink: 0;
         }
 
-        .rating label {
-            font-size: 2rem;
-            color: #ddd;
-            cursor: pointer;
-            transition: color 0.3s ease;
-            user-select: none;
-        }
-
-        .rating input:checked~label,
-        .rating label:hover,
-        .rating label:hover~label {
-            color: #ffc107;
-        }
-
-        /* Scrollbar styling */
-        .messages-container::-webkit-scrollbar {
-            width: 8px;
-        }
-
-        .messages-container::-webkit-scrollbar-thumb {
-            background-color: rgba(0, 0, 0, 0.1);
-            border-radius: 4px;
-        }
-
-        .messages-container::-webkit-scrollbar-track {
-            background-color: transparent;
-        }
-
-        /* Sidebar active conversation styling */
-        .list-group-item.active {
-            font-weight: 600;
-            border-color: #0d6efd;
+        /* Smooth scrolling */
+        .messages-container {
+            scroll-behavior: smooth;
         }
     </style>
 @endpush
@@ -217,123 +155,180 @@
     <script>
         $(document).ready(function() {
             const messagesContainer = $('#messages');
+            const messagesWrapper = $('#messagesWrapper');
             const messageForm = $('#messageForm');
             const messageInput = $('#messageInput');
             const sendBtn = $('#sendBtn');
+            let isLoading = false;
+            let hasMoreMessages = true;
+            let isInitialLoad = true;
 
-            // Scroll to bottom on initial load
-            scrollToBottom();
+            // Ensure CSRF token is set
+            $.ajaxSetup({
+                headers: {
+                    'X-CSRF-TOKEN': $('meta[name="csrf-token"]').attr('content')
+                }
+            });
 
-            // AJAX message sending
+            // Initial scroll to bottom
+            setTimeout(scrollToBottom, 300);
+
+            // Message form submission with AJAX
             messageForm.on('submit', function(e) {
                 e.preventDefault();
-
                 const message = messageInput.val().trim();
                 if (!message) return;
 
                 sendBtn.prop('disabled', true);
+                const originalBtnText = sendBtn.html();
+                sendBtn.html(
+                    '<span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span> جاري الإرسال...'
+                );
 
                 $.ajax({
                     url: messageForm.attr('action'),
                     method: 'POST',
                     data: {
-                        _token: '{{ csrf_token() }}',
                         body: message,
                     },
                     dataType: 'json',
                     success: function(response) {
                         if (response.success) {
-                            // Create and append new message
                             const newMessage = createMessageElement(response.message, true);
-                            messagesContainer.append(newMessage);
+                            messagesWrapper.append(newMessage);
                             scrollToBottom();
                             messageInput.val('');
-
-                            // Optionally: Update the sidebar preview
-                            updateSidebarPreview(response.message.conversation_id, message);
+                            updateSidebarPreview(response.message.conversation_id, response
+                                .message.body);
                         }
                     },
                     error: function(xhr) {
                         console.error('Error:', xhr.responseText);
-                        Swal.fire({
-                            title: 'Error',
-                            text: 'Failed to send message. Please try again.',
-                            icon: 'error'
-                        });
+                        alert('حدث خطأ أثناء إرسال الرسالة');
                     },
                     complete: function() {
                         sendBtn.prop('disabled', false);
+                        sendBtn.html(originalBtnText);
                     }
                 });
             });
 
-            // Function to scroll to bottom
             function scrollToBottom() {
                 messagesContainer.scrollTop(messagesContainer[0].scrollHeight);
-            }
-
-            // Function to create message HTML element
-            function createMessageElement(message, isSent) {
-                const now = new Date();
-                const timeString = now.toLocaleTimeString([], {
-                    hour: '2-digit',
-                    minute: '2-digit'
-                });
-
-                return `
-                <div class="message d-flex ${isSent ? 'justify-content-end' : 'justify-content-start'} mb-2">
-                    <div class="message-content p-3 rounded shadow 
-                        ${isSent ? 'bg-primary text-white' : 'bg-light text-dark'}" 
-                        style="max-width: 75%; word-wrap: break-word;">
-                        <p class="mb-1">${escapeHtml(message.body)}</p>
-                        <small class="${isSent ? 'text-white-50' : 'text-muted'} fst-italic" style="font-size: 0.75rem;">
-                            ${timeString}
-                        </small>
-                    </div>
-                </div>
-            `;
             }
 
             function updateSidebarPreview(conversationId, messageText) {
                 $(`a[href*="/conversations/${conversationId}"] small`).text(messageText);
             }
 
-            function escapeHtml(text) {
-                const div = document.createElement('div');
-                div.textContent = text;
-                return div.innerHTML;
+            function createMessageElement(message, isOwnMessage) {
+                const messageClass = isOwnMessage ? 'justify-content-end' : 'justify-content-start';
+                const bgClass = isOwnMessage ? 'bg-primary text-white' : 'bg-light text-dark';
+                const timeClass = isOwnMessage ? 'text-white-50' : 'text-muted';
+
+                return `
+                <div class="message d-flex ${messageClass} mb-2" data-id="${message.id}">
+                    <div class="message-content p-3 rounded shadow ${bgClass}" 
+                         style="max-width: 75%; word-wrap: break-word;">
+                        <p class="mb-1">${escapeHtml(message.body)}</p>
+                        <small class="${timeClass} fst-italic" style="font-size: 0.75rem;">
+                            ${formatMessageTime(message.created_at)}
+                        </small>
+                    </div>
+                </div>`;
             }
 
-            let loading = false;
+            function escapeHtml(text) {
+                return $('<div>').text(text).html();
+            }
+
+            function formatMessageTime(dateString) {
+                if (!dateString) return 'الآن';
+
+                const date = new Date(dateString);
+                const now = new Date();
+                const diffInSeconds = Math.floor((now - date) / 1000);
+
+                if (diffInSeconds < 60) return 'الآن';
+                if (diffInSeconds < 3600) return `قبل ${Math.floor(diffInSeconds / 60)} دقيقة`;
+                if (diffInSeconds < 86400) return `قبل ${Math.floor(diffInSeconds / 3600)} ساعة`;
+                return `قبل ${Math.floor(diffInSeconds / 86400)} يوم`;
+            }
+
+            // Infinite scroll for older messages
             messagesContainer.on('scroll', function() {
-                if (messagesContainer.scrollTop() === 0 && !loading) {
-                    loading = true;
-                    const firstMessage = $('.message').first();
-                    const firstMessageId = firstMessage.data('id');
-
-                    $.ajax({
-                        url: '{{ route('conversations.show', $conversation) }}',
-                        data: {
-                            before: firstMessageId,
-                            _ajax: true
-                        },
-                        success: function(response) {
-                            if (response.html) {
-                                const scrollPosition = messagesContainer.scrollTop();
-                                const scrollHeight = messagesContainer[0].scrollHeight;
-
-                                $(response.html).insertBefore(firstMessage);
-
-                                messagesContainer.scrollTop(messagesContainer[0].scrollHeight -
-                                    scrollHeight + scrollPosition);
-                            }
-                        },
-                        complete: function() {
-                            loading = false;
-                        }
-                    });
+                if (messagesContainer.scrollTop() < 100 && !isLoading && hasMoreMessages) {
+                    loadOlderMessages();
                 }
             });
+
+            function loadOlderMessages() {
+                const firstMessage = $('.message').first();
+                const firstMessageId = firstMessage.data('id');
+                if (!firstMessageId || isLoading) return;
+
+                isLoading = true;
+                const loadingIndicator = $('<div class="text-center py-2">جاري تحميل الرسائل القديمة...</div>');
+                messagesWrapper.prepend(loadingIndicator);
+
+                $.ajax({
+                    url: '{{ route('conversations.show', $conversation) }}',
+                    data: {
+                        before: firstMessageId,
+                        _ajax: true
+                    },
+                    headers: {
+                        'X-Requested-With': 'XMLHttpRequest'
+                    },
+                    success: function(response) {
+                        loadingIndicator.remove();
+                        if (response.html) {
+                            const scrollPosition = messagesContainer.scrollTop();
+                            const scrollHeight = messagesContainer[0].scrollHeight;
+
+                            messagesWrapper.prepend(response.html);
+
+                            const newScrollHeight = messagesContainer[0].scrollHeight;
+                            messagesContainer.scrollTop(scrollPosition + (newScrollHeight -
+                                scrollHeight));
+
+                            hasMoreMessages = response.hasMore;
+                        }
+                    },
+                    error: function(xhr) {
+                        console.error('Error loading older messages:', xhr.responseText);
+                    },
+                    complete: function() {
+                        isLoading = false;
+                    }
+                });
+            }
+
+            // Initialize Pusher if available
+            function initializePusher() {
+                if (typeof Echo !== 'undefined') {
+                    window.Echo.private(`conversation.{{ $conversation->id }}`)
+                        .listen('ChatMessageSent', (data) => {
+                            if (data.message.user_id != '{{ auth()->id() }}') {
+                                const message = createMessageElement(data.message, false);
+                                messagesWrapper.append(message);
+
+                                // Auto-scroll only if already near bottom
+                                const isNearBottom = messagesContainer.scrollTop() + messagesContainer
+                                    .innerHeight() >=
+                                    messagesContainer[0].scrollHeight - 50;
+                                if (isNearBottom) {
+                                    scrollToBottom();
+                                }
+
+                                updateSidebarPreview(data.message.conversation_id, data.message.body);
+                            }
+                        });
+                }
+            }
+
+            // Initialize real-time functionality
+            initializePusher();
         });
     </script>
 @endpush

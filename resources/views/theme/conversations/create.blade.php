@@ -54,7 +54,6 @@
         }
     </style>
 @endpush
-
 @push('scripts')
     <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
     <script>
@@ -79,7 +78,9 @@
                             body: new FormData(form),
                             headers: {
                                 'Accept': 'application/json',
-                                'X-CSRF-TOKEN': form.querySelector('input[name="_token"]').value
+                                'X-CSRF-TOKEN': form.querySelector('input[name="_token"]')
+                                    .value,
+                                'X-Requested-With': 'XMLHttpRequest'
                             }
                         })
                         .then(response => {
@@ -92,26 +93,35 @@
                             return response.json();
                         })
                         .then(data => {
-                            if (data.success && data.redirect) {
+                            if (data.success) {
+                                // Show success message
                                 Swal.fire({
-                                    title: 'تم إرسال الرسالة!',
-                                    text: 'سيتم تحويلك إلى المحادثة الآن.',
+                                    toast: true,
+                                    position: 'top-end',
                                     icon: 'success',
-                                    timer: 2000,
-                                    showConfirmButton: false
+                                    title: 'تم إرسال الرسالة بنجاح',
+                                    showConfirmButton: false,
+                                    timer: 3000
                                 });
 
-                                setTimeout(() => {
-                                    window.location.href = data.redirect;
-                                }, 2000);
-                            } else if (data.error) {
-                                throw new Error(data.error);
+                                // Clear the message textarea
+                                form.querySelector('textarea[name="message"]').value = '';
+
+                                // Reload the conversation list via AJAX
+                                loadConversations();
                             }
                         })
                         .catch(error => {
-                            console.error(error);
+                            console.error('Error:', error);
                             errorMessage.textContent = error.message;
                             errorMessage.classList.remove('d-none');
+
+                            Swal.fire({
+                                title: 'خطأ!',
+                                text: error.message,
+                                icon: 'error',
+                                confirmButtonText: 'حسناً'
+                            });
                         })
                         .finally(() => {
                             submitBtn.disabled = false;
@@ -120,6 +130,20 @@
                         });
                 });
             });
+
+            // Function to load conversations via AJAX
+            function loadConversations() {
+                fetch('{{ route('conversations.index') }}?_ajax=1', {
+                        headers: {
+                            'X-Requested-With': 'XMLHttpRequest'
+                        }
+                    })
+                    .then(response => response.text())
+                    .then(html => {
+                        document.querySelector('.list-group').innerHTML = html;
+                    })
+                    .catch(error => console.error('Error loading conversations:', error));
+            }
         });
     </script>
 @endpush

@@ -23,6 +23,10 @@ class ConversationController extends Controller
             ->orderByDesc('last_message_at')
             ->paginate(10);
 
+        if (request()->has('_ajax')) {
+            return view('theme.conversations.index', ['conversations' => $conversations]);
+        }
+
         return view('theme.conversations.index', compact('conversations'));
     }
 
@@ -30,20 +34,51 @@ class ConversationController extends Controller
     {
         $this->authorize('view', $conversation);
 
-        $messages = $conversation->messages()
+        $query = $conversation->messages()
             ->with('user')
-            ->oldest()
-            ->paginate(1000);
+            ->orderBy('created_at', 'desc')
+            ->limit(1000);
+
+        if ($beforeId = request('before')) {
+            $query = $conversation->messages()
+                ->with('user')
+                ->where('id', '<', $beforeId)
+                ->orderBy('created_at', 'desc')
+                ->limit(1000);
+        }
+
+        $messages = $query->get()->reverse();
 
         $otherUser = $conversation->users()->where('user_id', '!=', Auth::id())->first();
 
         if (request()->has('_ajax')) {
-            $html = view('theme.conversations.partials.conversationContent', compact('conversation', 'messages', 'otherUser'))->render();
-            return response()->json(['html' => $html]);
+            $html = '';
+            foreach ($messages as $message) {
+                $html .= '<div class="message d-flex ' . ($message->user_id == auth()->id() ? 'justify-content-end' : 'justify-content-start') . ' mb-2"
+                  data-id="' . $message->id . '">
+                  <div class="message-content p-3 rounded shadow ' . ($message->user_id == auth()->id() ? 'bg-primary text-white' : 'bg-light text-dark') . '"
+                       style="max-width: 75%; word-wrap: break-word;">
+                      <p class="mb-1">' . e($message->body) . '</p>
+                      <small class="' . ($message->user_id == auth()->id() ? 'text-white-50' : 'text-muted') . ' fst-italic" style="font-size: 0.75rem;">
+                          ' . $message->created_at->diffForHumans() . '
+                      </small>
+                  </div>
+              </div>';
+            }
+
+            return response()->json([
+                'html' => $html,
+                'hasMore' => $conversation->messages()->where('id', '<', $messages->first()->id)->exists()
+            ]);
         }
 
         return view('theme.conversations.show', compact('conversation', 'messages', 'otherUser'));
     }
+
+
+
+
+
 
     public function create()
     {
@@ -74,6 +109,7 @@ class ConversationController extends Controller
 
         $targetUserId = $request->user_id;
         $currentUserId = auth()->id();
+        $messageBody = $request->message;
 
         $acceptedInvitation = auth()->user()->receivedInvitations()
             ->where('source_user_id', $targetUserId)
@@ -81,54 +117,53 @@ class ConversationController extends Controller
             ->exists();
 
         if (!$acceptedInvitation) {
-            return response()->json([
-                'success' => false,
-                'error' => 'يجب قبول الدعوة أولاً قبل بدء المحادثة'
-            ], 422);
-        }
-
-        $existing = auth()->user()->conversations()
-            ->whereHas('users', fn($q) => $q->where('user_id', $targetUserId))
-            ->first();
-
-        if ($existing) {
-            return response()->json([
-                'success' => true,
-                'redirect' => route('conversations.show', $existing)
-            ]);
+            return back()->with('error', 'يجب قبول الدعوة أولاً قبل بدء المحادثة');
         }
 
         DB::beginTransaction();
 
         try {
-            $conversation = Conversation::create([
-                'title' => 'New Conversation',
-                'last_message_at' => now()
-            ]);
+            $conversation = auth()->user()->conversations()
+                ->whereHas('users', fn($q) => $q->where('user_id', $targetUserId))
+                ->first();
 
-            $conversation->users()->attach([
-                $currentUserId => ['is_active' => true, 'read_at' => now()],
-                $targetUserId => ['is_active' => true, 'read_at' => null],
-            ]);
+            if (!$conversation) {
+                $conversation = Conversation::create([
+                    'title' => 'New Conversation',
+                    'last_message_at' => now()
+                ]);
+
+                $conversation->users()->attach([
+                    $currentUserId => ['is_active' => true, 'read_at' => now()],
+                    $targetUserId => ['is_active' => true, 'read_at' => null],
+                ]);
+            }
 
             $message = $conversation->messages()->create([
                 'user_id' => $currentUserId,
-                'body' => $request->message,
+                'body' => $messageBody,
             ]);
+
+            $conversation->update(['last_message_at' => now()]);
 
             DB::commit();
 
-            return response()->json([
-                'success' => true,
-                'redirect' => route('conversations.show', $conversation)
-            ]);
+            if ($request->ajax()) {
+                return response()->json(['success' => true]);
+            }
+
+            return redirect()->route('conversations.show', $conversation);
         } catch (\Exception $e) {
             DB::rollBack();
 
-            return response()->json([
-                'success' => false,
-                'error' => 'حدث خطأ أثناء إنشاء المحادثة: ' . $e->getMessage()
-            ], 500);
+            if ($request->ajax()) {
+                return response()->json([
+                    'success' => false,
+                    'error' => 'حدث خطأ أثناء إنشاء المحادثة: ' . $e->getMessage()
+                ], 500);
+            }
+
+            return back()->with('error', 'حدث خطأ أثناء إنشاء المحادثة: ' . $e->getMessage());
         }
     }
 
@@ -148,6 +183,13 @@ class ConversationController extends Controller
         $conversation->update(['last_message_at' => now()]);
 
         broadcast(new ChatMessageSent($message))->toOthers();
+
+        if ($request->ajax()) {
+            return response()->json([
+                'success' => true,
+                'message' => $message
+            ]);
+        }
 
         return back()->with('success', 'تم إرسال الرسالة');
     }

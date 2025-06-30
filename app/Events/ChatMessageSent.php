@@ -26,4 +26,17 @@ class ChatMessageSent implements ShouldBroadcast
     {
         return new PrivateChannel('conversation.' . $this->message->conversation_id);
     }
+
+    public function broadcastWith()
+    {
+        return [
+            'message' => [
+                'id' => $this->message->id,
+                'body' => $this->message->body,
+                'created_at' => $this->message->created_at,
+                'user_id' => $this->message->user_id,
+                'conversation_id' => $this->message->conversation_id
+            ]
+        ];
+    }
 }
